@@ -28,7 +28,8 @@ End-to-end workflow and scripts for upgrading an EOL Intel Mac to a security-sup
 | `scripts/2-build-usb-installer.sh` | Safely erases external USB (`>=28 GB`, refuses internal disks), installs genuine signed `Install macOS.app` via `/usr/sbin/installer`, APFS-clones to `/private/tmp`, runs `createinstallmedia`, injects OCLP/Metal pkgs, verifies USB read-back CRC + Apple signature, and writes OpenCore to USB EFI. | `sudo` |
 | `scripts/3-finish-post-install.sh` | Two-pass post-upgrade script: **Pass 1** locks down auto-updates, installs `MetallibSupportPkg`, and installs OpenCore (`0x803` SIP + `BOOTx64.efi` fallback) onto internal SSD `disk0s1`. **Pass 2** (after unplugging USB & rebooting) runs `--patch_sys_vol` for Metal GPU + Wi-Fi. | `sudo` |
 | `scripts/4-patch-macos.sh` | Installed to `~/patch.sh` for ongoing single-command updates (`--check` dry-run without `sudo`, or `sudo ~/patch.sh` to apply OCLP + Safari/CLT + Sequoia `15.x` dot updates across reboots). | `--check` (user) / `sudo` (apply) |
-| [TRAPS.md](TRAPS.md) | Deep root-cause notes on all 6 Apple/OCLP pitfalls solved by these scripts. | Read before improvising |
+| `scripts/5-swap-usb-model-efi.sh` | Re-targets an **existing** OpenCore macOS USB stick to another Mac model (`--model <ModelID>`, e.g. `iMac14,2`) in ~10s by replacing only the 2 MB USB EFI partition — leaving the 16 GB verified installer untouched. | `sudo` |
+| [TRAPS.md](TRAPS.md) | Deep root-cause notes on all 7 Apple/OCLP pitfalls solved by these scripts. | Read before improvising |
 | [README.md](README.md) | Standalone human quick-start guide (for sharing the zipped folder). | Human reference |
 
 **Read [TRAPS.md](TRAPS.md)** before modifying any installer, `createinstallmedia`, OpenCore CLI `--build`, or `softwareupdate` command.
@@ -139,6 +140,42 @@ Once satisfied, reclaim ~34 GB of staging space:
 ```bash
 sudo rm -rf ~/macos-oclp-upgrade "/Applications/Install macOS Sequoia.app" "/Applications/Install macOS Sonoma.app"
 ```
+
+---
+
+## Cross-Mac / Non-macOS Target Workflow (Linux, Windows, Blank Drive, or Reusing USB)
+
+Use this workflow when the target Intel Mac currently runs **Linux (Kubuntu/Ubuntu)**, **Windows**, or won't boot macOS — so you cannot SSH into macOS on it yet and must prepare the USB stick on a **helper Mac** (Intel *or* Apple Silicon).
+
+### 1. Identify the Target Mac's `ModelIdentifier`
+- **From Linux on the target Mac (if booted):** `cat /sys/class/dmi/id/product_name` (prints e.g. `iMac14,2`).
+- **From physical case markings (`Axxxx` + `EMC xxxx` on foot/bottom):** Look up the exact `ModelIdentifier` on EveryMac or [Dortania Models](https://dortania.github.io/OpenCore-Legacy-Patcher/MODELS.html) (for example, `iMac A1419 EMC 2639 Late 2013` → **`iMac14,2`**; `Mac mini A1347 EMC 2840 Late 2014` → **`Macmini7,1`**). Never reuse another model's EFI blindly — GPU kexts/AMFI rules (such as NVIDIA Kepler `CSLVFixup.kext` on `iMac14,2`) and SMBIOS board IDs differ per model.
+
+### 2. Prepare or Re-Target the USB Stick on Any Helper Mac
+- **Already have a verified OpenCore macOS USB stick from an earlier Mac? (~10 seconds):**
+  Plug the existing USB stick into your helper Mac and swap *only* its 2 MB EFI partition:
+  ```bash
+  sudo zsh ~/oclp-scripts/5-swap-usb-model-efi.sh --model iMac14,2
+  ```
+- **Starting with a blank USB stick on a helper Mac (Intel or Apple Silicon):**
+  ```bash
+  zsh ~/oclp-scripts/1-stage-opencore-upgrade.sh --model iMac14,2
+  sudo installer -pkg ~/macos-oclp-upgrade/OpenCore-Patcher.pkg -target /
+  zsh ~/oclp-scripts/1-stage-opencore-upgrade.sh --model iMac14,2 --build-efi-only
+  sudo zsh ~/oclp-scripts/2-build-usb-installer.sh
+  ```
+
+### 3. Boot Past GRUB / Windows & Wipe the Non-macOS Drive Cleanly
+1. Plug the USB stick into the target Mac, power on, and immediately hold **`Option`** (**`Alt`** on a Windows keyboard) — Apple's Startup Manager bypasses Linux GRUB / Windows Boot Manager completely.
+2. Select **`EFI Boot`** (OpenCore) → **`Install macOS Sequoia`** (or Sonoma).
+3. In macOS Recovery, open **Disk Utility** *before* clicking Install:
+   - Click **View → Show All Devices** (top-left of Disk Utility — mandatory so the physical disk above Linux `ext4`/swap/NTFS partitions is visible).
+   - **Single internal SSD / drive:** Select the top-level internal physical disk → **Erase** → Name: `Macintosh HD`, Format: **`APFS`**, Scheme: **`GUID Partition Map`**.
+   - **Dual internal drives (factory Fusion Drive, e.g. `121 GB Apple SSD` blade + `1 TB`/`3 TB` HDD on 27" iMacs / Mac minis):** Either erase both as `GUID Partition Map` and install onto the **Apple SSD** (fastest), *or* open **Utilities → Terminal** and run `diskutil resetFusion` (type `Yes`) to bond them into a single Fusion APFS container.
+4. Quit Disk Utility → click **Install macOS** → choose `Macintosh HD`. Leave the USB stick plugged in across all 3–4 automatic reboots.
+
+### 4. Finish Post-Install on the Newly Installed Mac
+Once at the macOS desktop, either toggle **System Settings → General → Sharing → Remote Login** on to finish over SSH, or run **Step 4** (`3-finish-post-install.sh` Pass 1 & Pass 2) and **Step 5** (`4-patch-macos.sh`) directly on the Mac. Notice `3-finish-post-install.sh` rebuilds OpenCore **without** `--model`, replacing the generic USB `--model` EFI with live host-probed PCIe device paths on internal `disk0s1`.
 
 ---
 

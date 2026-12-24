@@ -10,6 +10,7 @@ set -euo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 TARGET_MAJOR="15"
+TARGET_MODEL=""
 BUILD_EFI_ONLY=0
 
 while [[ $# -gt 0 ]]; do
@@ -18,13 +19,21 @@ while [[ $# -gt 0 ]]; do
       TARGET_MAJOR="${2:-15}"
       shift 2
       ;;
+    --model)
+      TARGET_MODEL="${2:-}"
+      shift 2
+      ;;
     --build-efi-only)
       BUILD_EFI_ONLY=1
       shift
       ;;
     --help|-h)
       echo "Usage:"
-      echo "  zsh 1-stage-opencore-upgrade.sh [--macos 15|14] [--build-efi-only]"
+      echo "  zsh 1-stage-opencore-upgrade.sh [--macos 15|14] [--model ModelID] [--build-efi-only]"
+      echo ""
+      echo "Examples:"
+      echo "  zsh 1-stage-opencore-upgrade.sh                         # Stage for this Intel Mac"
+      echo "  zsh 1-stage-opencore-upgrade.sh --model iMac14,2        # Stage on a helper Mac for an iMac14,2 (e.g. running Linux)"
       exit 0
       ;;
     *)
@@ -44,8 +53,9 @@ case "$TARGET_MAJOR" in
 esac
 
 ARCH=$(uname -m)
-if [[ "$ARCH" != "x86_64" ]]; then
-  echo "ERROR: OpenCore Legacy Patcher is for Intel (x86_64) Macs only (detected: $ARCH)."
+if [[ -z "$TARGET_MODEL" && "$ARCH" != "x86_64" ]]; then
+  echo "ERROR: Host is $ARCH. OpenCore Legacy Patcher targets Intel (x86_64) Macs."
+  echo "If building a USB installer on this Mac for another Intel Mac, pass --model <ModelID> (e.g. --model iMac14,2)."
   exit 1
 fi
 
@@ -58,31 +68,43 @@ OCLP_BIN="$OCLP_APP/Contents/MacOS/OpenCore-Patcher"
 
 mkdir -p "$STAGE_DIR"
 
-HOST_MODEL=$(sysctl -n hw.model)
+DETECTED_HOST=$(sysctl -n hw.model)
+HOST_MODEL="${TARGET_MODEL:-$DETECTED_HOST}"
 CUR_OS=$(sw_vers -productVersion)
 FREE_GB=$(df -g "$REAL_HOME" | awk 'NR==2 {print $4}')
 
 echo "=== OpenCore macOS $TARGET_NAME ($TARGET_MAJOR.x) Stager ==="
-echo "Host model:    $HOST_MODEL (currently running macOS $CUR_OS)"
+if [[ -n "$TARGET_MODEL" ]]; then
+  echo "Target model:  $HOST_MODEL (staging on helper Mac $DETECTED_HOST running macOS $CUR_OS)"
+else
+  echo "Host model:    $HOST_MODEL (currently running macOS $CUR_OS)"
+fi
 echo "Staging dir:   $STAGE_DIR (${FREE_GB} GB free)"
 
 build_host_efi() {
+  local model_arg_str=""
+  typeset -a model_flags
+  if [[ -n "$TARGET_MODEL" ]]; then
+    model_flags=(--model "$TARGET_MODEL")
+    model_arg_str=" --model $TARGET_MODEL"
+  fi
+
   if [[ ! -x "$OCLP_BIN" ]]; then
     echo ""
-    echo "ACTION REQUIRED: Install OpenCore-Patcher.pkg once with sudo, then build host EFI:"
+    echo "ACTION REQUIRED: Install OpenCore-Patcher.pkg once with sudo, then build EFI:"
     echo "  sudo installer -pkg \"$STAGE_DIR/OpenCore-Patcher.pkg\" -target /"
-    echo "  zsh \"$0\" --macos $TARGET_MAJOR --build-efi-only"
+    echo "  zsh \"$0\" --macos $TARGET_MAJOR${model_arg_str} --build-efi-only"
     return 0
   fi
 
   echo ""
-  echo "[EFI] Building host-probed OpenCore EFI (--build --disable_sip) for $HOST_MODEL ..."
+  echo "[EFI] Building OpenCore EFI (--build${model_arg_str} --disable_sip) for $HOST_MODEL ..."
   local cap_tmp="$STAGE_DIR/oclp-cap-tmp"
   local efi_out="$STAGE_DIR/oclp-efi-final"
   rm -rf "$cap_tmp" "$efi_out"
   mkdir -p "$cap_tmp"
 
-  TMPDIR="$cap_tmp" "$OCLP_BIN" --build --disable_sip >"$STAGE_DIR/oclp-build.log" 2>&1 &
+  TMPDIR="$cap_tmp" "$OCLP_BIN" --build "${model_flags[@]}" --disable_sip >"$STAGE_DIR/oclp-build.log" 2>&1 &
   local bpid=$!
   local found=""
   for i in {1..45}; do

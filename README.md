@@ -104,3 +104,30 @@ Once you've verified graphics acceleration, Wi-Fi, and apps are working great, r
 ```bash
 sudo rm -rf ~/macos-oclp-upgrade "/Applications/Install macOS Sequoia.app" "/Applications/Install macOS Sonoma.app"
 ```
+
+---
+
+## Installing Over Linux / Windows (or Reusing Your USB Stick on a Second Mac)
+
+If the target Intel Mac currently has **Linux (Kubuntu/Ubuntu)**, **Windows**, or an unbootable drive, build or re-target the USB installer on **any working helper Mac** (Intel or Apple Silicon) using the target Mac's Apple `ModelIdentifier` (for example, 27-inch Late 2013 iMac `A1419 EMC 2639` = **`iMac14,2`**):
+
+### Option A — Reuse an existing OpenCore macOS USB stick (~10 seconds)
+Swaps only the 2 MB OpenCore EFI partition without rewriting the 16 GB macOS installer:
+
+```bash
+sudo zsh ~/opencore-macos-upgrade/scripts/5-swap-usb-model-efi.sh --model iMac14,2
+```
+
+### Option B — Build a fresh USB stick on a helper Mac
+```bash
+zsh ~/opencore-macos-upgrade/scripts/1-stage-opencore-upgrade.sh --model iMac14,2
+sudo installer -pkg ~/macos-oclp-upgrade/OpenCore-Patcher.pkg -target /
+zsh ~/opencore-macos-upgrade/scripts/1-stage-opencore-upgrade.sh --model iMac14,2 --build-efi-only
+sudo zsh ~/opencore-macos-upgrade/scripts/2-build-usb-installer.sh
+```
+
+### Wiping Linux / Windows in macOS Recovery
+1. Plug the USB stick into the target Mac, power on holding **`Option`** (**`Alt`** on a Windows keyboard) to bypass GRUB/Windows, and pick **`EFI Boot`** → **`Install macOS Sequoia`**.
+2. Open **Disk Utility** → click **View → Show All Devices** (required so the top-level physical drive above Linux `ext4` partitions appears).
+3. Erase the top-level internal physical drive as **`APFS`** + **`GUID Partition Map`** *(on 27" iMacs / Mac minis with a dual-drive factory **Fusion Drive** — `121 GB Apple SSD` + `1 TB`/`3 TB` HDD — either install onto the Apple SSD or run `diskutil resetFusion` in **Utilities → Terminal** first)*.
+4. Quit Disk Utility, install macOS onto the newly formatted drive, then run **Step 4** (`3-finish-post-install.sh`) and **Step 5** (`4-patch-macos.sh`) once macOS reaches the desktop (or turn on **System Settings → General → Sharing → Remote Login** to finish remotely over SSH).
